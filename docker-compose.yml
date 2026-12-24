@@ -1,0 +1,77 @@
+x-env: &env
+  DB_HOST: postgres
+  RABBITMQ_HOST: rabbitmq
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+
+x-deps: &deps
+  postgres:
+    condition: service_healthy
+  rabbitmq:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports: ["15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      retries: 20
+
+  user-service:
+    build:
+      context: .
+      args:
+        SERVICE: user-service
+    ports: ["8081:8081"]
+    depends_on: *deps
+    environment:
+      <<: *env
+
+  billing-service:
+    build:
+      context: .
+      args:
+        SERVICE: billing-service
+    ports: ["8082:8082"]
+    depends_on: *deps
+    environment:
+      <<: *env
+      PLATFORM_ADMIN_KEY: ${PLATFORM_ADMIN_KEY:?set PLATFORM_ADMIN_KEY in .env}
+
+  payment-service:
+    build:
+      context: .
+      args:
+        SERVICE: payment-service
+    ports: ["8083:8083"]
+    depends_on: *deps
+    environment:
+      <<: *env
+      MOCK_PAYMENT_MODE: ${MOCK_PAYMENT_MODE:-success}
+
+  subscription-service:
+    build:
+      context: .
+      args:
+        SERVICE: subscription-service
+    ports: ["8084:8084"]
+    depends_on: *deps
+    environment:
+      <<: *env
+      BILLING_URL: http://billing-service:8082
+
+volumes:
+  pgdata:
